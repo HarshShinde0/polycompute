@@ -1,3 +1,4 @@
+# Triggers build, smoke test, HF + GHCR publish, and GitHub Release
 name: Publish Containers to Hugging Face & GHCR
 
 on:
