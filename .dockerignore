@@ -1,0 +1,12 @@
+.git
+.github
+__pycache__
+*.pyc
+data/*
+models/*
+workspace/*
+!workspace/.gitkeep
+!data/.gitkeep
+!models/.gitkeep
+logs
+.env

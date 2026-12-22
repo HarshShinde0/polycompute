@@ -1,0 +1,354 @@
+name: Publish Containers to Hugging Face & GHCR
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "envs/**"
+      - ".github/workflows/publish.yml"
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: "Stack to build, test, and push (e.g. base, ml, pytorch-cu132, or 'all')"
+        required: true
+        default: "all"
+
+env:
+  HF_REGISTRY: cr.hf.co/harshinde/polycompute
+  GHCR_REGISTRY: ghcr.io/harshshinde0/polycompute
+  HF_OIDC_RESOURCE: containers/harshinde/polycompute
+
+jobs:
+  # Stage 0: Auto-bump patch version (v0.1.0 -> v0.1.1) on push to main
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Bump patch version
+        id: bump
+        run: |
+          CURRENT="$(tr -d '[:space:]' < VERSION)"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            MAJOR=$(echo "$CURRENT" | sed -E 's/^v([0-9]+)\.[0-9]+\.[0-9]+$/\1/')
+            MINOR=$(echo "$CURRENT" | sed -E 's/^v[0-9]+\.([0-9]+)\.[0-9]+$/\1/')
+            PATCH=$(echo "$CURRENT" | sed -E 's/^v[0-9]+\.[0-9]+\.([0-9]+)$/\1/')
+            NEXT="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+            echo "$NEXT" > VERSION
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add VERSION
+            git commit -m "chore: bump version to ${NEXT} [skip ci]"
+            git push origin HEAD:main
+            echo "version=${NEXT}" >> "$GITHUB_OUTPUT"
+            echo "Bumped ${CURRENT} -> ${NEXT}"
+          else
+            echo "version=${CURRENT}" >> "$GITHUB_OUTPUT"
+            echo "Manual run using version ${CURRENT}"
+          fi
+
+  # Stage 1: build, smoke-test & push :base and independent CPU images
+  foundation:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stack: base
+            check: "python3 -c 'import os, numpy, scipy, pyarrow, polars, duckdb; assert os.getuid()==1000'"
+          - stack: native
+            check: "gcc --version && g++ --version && clang --version && cmake --version && ninja --version"
+          - stack: r
+            check: "Rscript -e 'library(arrow); library(data.table); library(dplyr)'"
+          - stack: julia
+            check: "julia -e 'using Arrow, Parquet2, IJulia'"
+          - stack: onnx-serve
+            check: "python3 -c 'import onnx, onnxruntime, fastapi, uvicorn'"
+          - stack: geo
+            check: "gdalinfo --version && python3 -c 'import rasterio, geopandas, pystac, xarray, zarr, dask, torchgeo'"
+          - stack: jvm-ml
+            check: "java -version && python3 -c 'import pyspark, h2o'"
+          - stack: dotnet-ml
+            check: "dotnet --version"
+          - stack: rust-ml
+            check: "rustc --version && cargo --version"
+          - stack: llamacpp
+            check: "llama-cli --version && llama-quantize --help | head -n 1"
+    steps:
+      - name: Filter manual dispatch stack
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && \
+             [ "${{ github.event.inputs.stack }}" != "all" ] && \
+             [ "${{ github.event.inputs.stack }}" != "${{ matrix.stack }}" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (local for testing)
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: envs/${{ matrix.stack }}
+          load: true
+          tags: ${{ env.HF_REGISTRY }}:${{ matrix.stack }}
+
+      - name: Smoke test image
+        if: steps.filter.outputs.run == 'true'
+        run: docker run --rm "${{ env.HF_REGISTRY }}:${{ matrix.stack }}" bash -c "${{ matrix.check }}"
+
+      - name: Install Hugging Face CLI
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          curl -LsSf https://hf.co/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Log in to cr.hf.co & ghcr.io
+        if: steps.filter.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          hf auth token | docker login cr.hf.co -u oauth2 --password-stdin
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Tag and push verified image to HF & GHCR
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          V="${{ needs.version.outputs.version }}"
+          S="${{ matrix.stack }}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.HF_REGISTRY }}:${S}-${V}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.GHCR_REGISTRY }}:${S}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.GHCR_REGISTRY }}:${S}-${V}"
+          docker push "${{ env.HF_REGISTRY }}:${S}"
+          docker push "${{ env.HF_REGISTRY }}:${S}-${V}"
+          docker push "${{ env.GHCR_REGISTRY }}:${S}"
+          docker push "${{ env.GHCR_REGISTRY }}:${S}-${V}"
+
+  # Stage 2: build, smoke-test & push CPU images derived from :base
+  derived:
+    needs: [version, foundation]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stack: ml
+            check: "python3 -c 'import sklearn, xgboost, lightgbm, catboost, statsmodels, river'"
+          - stack: jax
+            check: "python3 -c 'import jax, flax, optax, keras; assert keras.backend.backend()==\"jax\"'"
+          - stack: convert
+            check: "python3 -c 'import onnx, onnxruntime, safetensors, optuna, hydra'"
+          - stack: litserve
+            check: "python3 -c 'import litserve'"
+          - stack: openvino
+            check: "python3 -c 'import openvino as ov; assert len(ov.Core().available_devices)>=1'"
+          - stack: quantum
+            check: "python3 -c 'import qiskit, pennylane, cirq'"
+          - stack: sci-ai
+            check: "python3 -c 'import monai, kornia, torch'"
+          - stack: deepchem
+            check: "python3 -c 'import deepchem, rdkit'"
+          - stack: jupyter-addon
+            check: "jupyter lab --version && jupyter kernelspec list"
+    steps:
+      - name: Filter manual dispatch stack
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && \
+             [ "${{ github.event.inputs.stack }}" != "all" ] && \
+             [ "${{ github.event.inputs.stack }}" != "${{ matrix.stack }}" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (local for testing)
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: envs/${{ matrix.stack }}
+          load: true
+          build-args: |
+            REGISTRY=${{ env.HF_REGISTRY }}
+          tags: ${{ env.HF_REGISTRY }}:${{ matrix.stack }}
+
+      - name: Smoke test image
+        if: steps.filter.outputs.run == 'true'
+        run: docker run --rm "${{ env.HF_REGISTRY }}:${{ matrix.stack }}" bash -c "${{ matrix.check }}"
+
+      - name: Install Hugging Face CLI
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          curl -LsSf https://hf.co/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Log in to cr.hf.co & ghcr.io
+        if: steps.filter.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          hf auth token | docker login cr.hf.co -u oauth2 --password-stdin
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Tag and push verified image to HF & GHCR
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          V="${{ needs.version.outputs.version }}"
+          S="${{ matrix.stack }}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.HF_REGISTRY }}:${S}-${V}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.GHCR_REGISTRY }}:${S}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.GHCR_REGISTRY }}:${S}-${V}"
+          docker push "${{ env.HF_REGISTRY }}:${S}"
+          docker push "${{ env.HF_REGISTRY }}:${S}-${V}"
+          docker push "${{ env.GHCR_REGISTRY }}:${S}"
+          docker push "${{ env.GHCR_REGISTRY }}:${S}-${V}"
+
+  # Stage 3: build, CPU-import smoke-test & push NVIDIA CUDA/GPU images
+  gpu:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stack: pytorch-cu132
+            check: "python3 -c 'import torch, torchvision, keras, onnx; assert keras.backend.backend()==\"torch\"'"
+          - stack: tf-cu12
+            check: "python3 -c 'import tensorflow, keras; assert keras.backend.backend()==\"tensorflow\"'"
+          - stack: jax-cu12
+            check: "python3 -c 'import jax, flax, optax, keras; assert keras.backend.backend()==\"jax\"'"
+          - stack: onnx-serve-cu12
+            check: "python3 -c 'import onnx, onnxruntime, fastapi, uvicorn'"
+          - stack: quantum-cu132
+            check: "python3 -c 'import qiskit, pennylane, cirq'"
+          - stack: geo-cu132
+            check: "gdalinfo --version && python3 -c 'import rasterio, geopandas, pystac, xarray, zarr, dask, torchgeo, torch'"
+    steps:
+      - name: Filter manual dispatch stack
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && \
+             [ "${{ github.event.inputs.stack }}" != "all" ] && \
+             [ "${{ github.event.inputs.stack }}" != "${{ matrix.stack }}" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free runner disk space for CUDA images
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout repository
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build GPU image (local for testing)
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: envs/${{ matrix.stack }}
+          load: true
+          tags: ${{ env.HF_REGISTRY }}:${{ matrix.stack }}
+
+      - name: Smoke test imports (CPU mode)
+        if: steps.filter.outputs.run == 'true'
+        run: docker run --rm -e CUDA_VISIBLE_DEVICES="" "${{ env.HF_REGISTRY }}:${{ matrix.stack }}" bash -c "${{ matrix.check }}"
+
+      - name: Install Hugging Face CLI
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          curl -LsSf https://hf.co/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Log in to cr.hf.co & ghcr.io
+        if: steps.filter.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          hf auth token | docker login cr.hf.co -u oauth2 --password-stdin
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Tag and push verified GPU image to HF & GHCR
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          V="${{ needs.version.outputs.version }}"
+          S="${{ matrix.stack }}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.HF_REGISTRY }}:${S}-${V}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.GHCR_REGISTRY }}:${S}"
+          docker tag "${{ env.HF_REGISTRY }}:${S}" "${{ env.GHCR_REGISTRY }}:${S}-${V}"
+          docker push "${{ env.HF_REGISTRY }}:${S}"
+          docker push "${{ env.HF_REGISTRY }}:${S}-${V}"
+          docker push "${{ env.GHCR_REGISTRY }}:${S}"
+          docker push "${{ env.GHCR_REGISTRY }}:${S}-${V}"
+
+  # Stage 4: Create GitHub Release automatically after all stages succeed
+  release:
+    if: github.event_name == 'push'
+    needs: [version, foundation, derived, gpu]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="${{ needs.version.outputs.version }}"
+          if gh release view "$V" >/dev/null 2>&1; then
+            echo "Release $V already exists"
+          else
+            gh release create "$V" \
+              --target main \
+              --title "Polycompute ${V}" \
+              --generate-notes \
+              --notes "Published to Hugging Face (\`cr.hf.co/harshinde/polycompute\`) and GitHub Packages (\`ghcr.io/harshshinde0/polycompute\`)."
+          fi

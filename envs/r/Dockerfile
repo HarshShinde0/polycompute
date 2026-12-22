@@ -1,0 +1,19 @@
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive \
+    MAMBA_ROOT_PREFIX=/opt/conda \
+    PATH=/opt/conda/envs/r_env/bin:/opt/conda/bin:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl ca-certificates bzip2 \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
+       | tar -xvj -C /usr/local/bin --strip-components=1 bin/micromamba \
+    && micromamba create -y -p /opt/conda/envs/r_env -c conda-forge \
+        r-base r-arrow r-data.table r-dplyr \
+    && micromamba clean -a -y \
+    && (id -u ubuntu >/dev/null 2>&1 && userdel -r ubuntu || true) \
+    && groupadd -g 1000 polycompute \
+    && useradd -m -u 1000 -g 1000 -s /bin/bash polycompute \
+    && mkdir -p /workspace /data /models \
+    && chown -R 1000:1000 /workspace /data /models
+USER polycompute
+WORKDIR /workspace

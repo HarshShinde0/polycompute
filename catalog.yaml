@@ -1,0 +1,110 @@
+version: "1.0.0"
+registry: cr.hf.co/harshinde/polycompute
+python_default: "3.12.3"
+os_base: ubuntu:24.04
+
+images:
+  base:
+    status: verified
+    backend: cpu
+    contents: [python-3.12, pip, uv, libgomp1, numpy-2.5.5, scipy, pyarrow-27.0, polars-2.2, duckdb-2.0.1]
+  native:
+    status: verified
+    backend: cpu
+    contents: [gcc-13.3, g++-13.3, clang, cmake, ninja, eigen3, openmp]
+  ml:
+    status: verified
+    backend: cpu
+    contents: [scikit-learn-1.10, xgboost-3.5, lightgbm-4.7, catboost-1.2.10, statsmodels, river]
+  pytorch-cu132:
+    status: verified
+    backend: cuda-13.2
+    contents: [pytorch-2.16.0+cu132, torchvision, keras-3.16.0, onnx-1.24.0, onnxscript]
+    env: { KERAS_BACKEND: torch }
+  tf-cu12:
+    status: verified
+    backend: cuda-12.6
+    contents: [tensorflow-2.22.1, keras-3.16.0]
+    env: { KERAS_BACKEND: tensorflow }
+  jax:
+    status: verified
+    backend: cpu
+    contents: [jax-0.12.2, flax, optax, keras-3.16.0]
+    env: { KERAS_BACKEND: jax }
+  convert:
+    status: verified
+    backend: cpu
+    contents: [onnx-1.24.0, onnxruntime-1.32.0, safetensors-0.8.0, optuna-5.1.0, hydra-core]
+  onnx-serve:
+    status: verified
+    backend: cpu
+    contents: [onnxruntime-1.32.0, fastapi, uvicorn]
+  litserve:
+    status: verified
+    backend: cpu
+    contents: [litserve-0.2.19]
+  openvino:
+    status: verified
+    backend: cpu-x86_64
+    contents: [openvino-2026.5.1]
+  llamacpp:
+    status: verified
+    backend: cpu
+    contents: [llama-cli, llama-quantize]
+  r:
+    status: verified
+    backend: cpu
+    contents: [r-4.6.2, arrow-26.0.1, data.table, dplyr]
+  julia:
+    status: verified
+    backend: cpu
+    contents: [julia-1.13.5, Arrow.jl, Parquet2.jl, IJulia.jl]
+  quantum:
+    status: verified
+    backend: cpu
+    contents: [qiskit-2.6.3, pennylane-0.45.1, pennylane-lightning, cirq-1.8.0]
+  geo:
+    status: verified
+    backend: cpu
+    contents: [gdal-3.13.4, rasterio-1.5.2, geopandas-1.2.1, pystac, xarray-2026.12.0, zarr-3.4.2, dask, torchgeo-0.10.1]
+  sci-ai:
+    status: verified
+    backend: cpu
+    contents: [torch-2.15.0, monai-1.6.2, kornia-0.9.2]
+    notes: "Pinned torch<2.16 because PyTorch 2.16 removed torch.jit.interface"
+  deepchem:
+    status: verified
+    backend: cpu
+    contents: [deepchem-2.8.0, rdkit]
+  jvm-ml:
+    status: verified
+    backend: cpu
+    contents: [temurin-openjdk-25-lts, pyspark-4.3.0, h2o-3.48.0.1]
+  dotnet-ml:
+    status: verified
+    backend: cpu
+    contents: [dotnet-10-lts, ml.net]
+  rust-ml:
+    status: verified
+    backend: cpu
+    contents: [rustc-1.100.1, cargo]
+  jupyter-addon:
+    status: verified
+    backend: cpu
+    contents: [jupyterlab-4.7.0, python3.12-kernel, r-4.6.2-irkernel, julia-1.13.5-ijulia]
+
+deferred_v2:
+  - rocm-7.2 / rocm-10.1 (requires AMD GPU CI)
+  - tpu (requires Google Cloud TPU VM/GKE CI)
+  - vllm / sglang / triton-inference-server / tensorrt-llm / nemo / physicsnemo (upstream official images)
+  - apache-tvm / mlir / iree (heavy compiler CI)
+
+excluded_eol_or_host_only:
+  - python-3.11 (security-only, EOL Oct 2027)
+  - dotnet-8 / dotnet-9 (EOL Nov 2026)
+  - oracle-jdk-21 (free updates ended Oct 2026)
+  - mxnet / caffe / caffe2 / chainer / glow (EOL/archived)
+  - torchserve (limited maintenance; replaced by litserve)
+  - horovod (legacy; replaced by native FSDP/DDP/Ray)
+  - nvidia-modulus (renamed to physicsnemo)
+  - mlx / coreml / directml / qualcomm / webnn / webgpu (non-Linux or browser runtimes)

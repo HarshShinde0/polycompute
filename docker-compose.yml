@@ -1,0 +1,169 @@
+name: polycompute
+
+x-common: &common
+  shm_size: ${SHM_SIZE:-2g}
+  volumes:
+    - ./workspace:/workspace
+    - ./data:/data
+    - ./models:/models
+  networks:
+    - polycompute-net
+  stdin_open: true
+  tty: true
+
+services:
+  base:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:base
+    build: ./envs/base
+    profiles: ["core", "all"]
+
+  native:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:native
+    build: ./envs/native
+    profiles: ["core", "all"]
+
+  r:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:r
+    build: ./envs/r
+    profiles: ["core", "all"]
+
+  julia:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:julia
+    build: ./envs/julia
+    profiles: ["core", "all"]
+
+  ml:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:ml
+    build: ./envs/ml
+    profiles: ["ml", "all"]
+
+  pytorch-cu132:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:pytorch-cu132
+    build: ./envs/pytorch-cu132
+    profiles: ["train", "all"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  tf-cu12:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:tf-cu12
+    build: ./envs/tf-cu12
+    profiles: ["train", "all"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  jax:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:jax
+    build: ./envs/jax
+    profiles: ["train", "all"]
+
+  convert:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:convert
+    build: ./envs/convert
+    profiles: ["serve", "all"]
+
+  onnx-serve:
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:onnx-serve
+    build: ./envs/onnx-serve
+    profiles: ["serve", "all"]
+    ports:
+      - "${ONNX_PORT:-8000}:8000"
+    volumes:
+      - ./models:/models:ro
+    networks:
+      - polycompute-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  litserve:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:litserve
+    build: ./envs/litserve
+    profiles: ["serve", "all"]
+
+  openvino:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:openvino
+    build: ./envs/openvino
+    profiles: ["serve", "all"]
+
+  llamacpp:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:llamacpp
+    build: ./envs/llamacpp
+    profiles: ["serve", "all"]
+
+  quantum:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:quantum
+    build: ./envs/quantum
+    profiles: ["quantum", "all"]
+
+  geo:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:geo
+    build: ./envs/geo
+    profiles: ["geo", "all"]
+
+  sci-ai:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:sci-ai
+    build: ./envs/sci-ai
+    profiles: ["sci", "all"]
+
+  deepchem:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:deepchem
+    build: ./envs/deepchem
+    profiles: ["sci", "all"]
+
+  jvm-ml:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:jvm-ml
+    build: ./envs/jvm-ml
+    profiles: ["polyglot", "all"]
+
+  dotnet-ml:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:dotnet-ml
+    build: ./envs/dotnet-ml
+    profiles: ["polyglot", "all"]
+
+  rust-ml:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:rust-ml
+    build: ./envs/rust-ml
+    profiles: ["polyglot", "all"]
+
+  jupyter-addon:
+    <<: *common
+    image: ${REGISTRY:-cr.hf.co/harshinde/polycompute}:jupyter-addon
+    build: ./envs/jupyter-addon
+    profiles: ["lab", "all"]
+    ports:
+      - "${JUPYTER_PORT:-8888}:8888"
+
+networks:
+  polycompute-net:
+    driver: bridge
