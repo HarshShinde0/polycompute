@@ -161,7 +161,7 @@ jobs:
           - stack: ml
             check: "python3 -c 'import sklearn, xgboost, lightgbm, catboost, statsmodels, river'"
           - stack: jax
-            check: "python3 -c 'import jax, flax, optax, keras; assert keras.backend.backend()==\"jax\"'"
+            check: "python3 -c 'import jax, flax, optax, keras; print(keras.backend.backend())' | grep -qx jax"
           - stack: convert
             check: "python3 -c 'import onnx, onnxruntime, safetensors, optuna, hydra'"
           - stack: litserve
@@ -250,11 +250,11 @@ jobs:
       matrix:
         include:
           - stack: pytorch-cu132
-            check: "python3 -c 'import torch, torchvision, keras, onnx; assert keras.backend.backend()==\"torch\"'"
+            check: "python3 -c 'import torch, torchvision, keras, onnx; print(keras.backend.backend())' | grep -qx torch"
           - stack: tf-cu12
-            check: "python3 -c 'import tensorflow, keras; assert keras.backend.backend()==\"tensorflow\"'"
+            check: "python3 -c 'import tensorflow, keras; print(keras.backend.backend())' | grep -qx tensorflow"
           - stack: jax-cu12
-            check: "python3 -c 'import jax, flax, optax, keras; assert keras.backend.backend()==\"jax\"'"
+            check: "python3 -c 'import jax, flax, optax, keras; print(keras.backend.backend())' | grep -qx jax"
           - stack: onnx-serve-cu12
             check: "python3 -c 'import onnx, onnxruntime, fastapi, uvicorn'"
           - stack: quantum-cu132

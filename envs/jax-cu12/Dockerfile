@@ -15,6 +15,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && chown -R 1000:1000 /workspace /data /models
 RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
 RUN uv pip install --no-cache \
-    "jax[cuda12]" flax optax keras
+    "jax[cuda12]" scipy flax optax keras
 USER polycompute
 WORKDIR /workspace
